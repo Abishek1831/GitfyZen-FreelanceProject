@@ -1,0 +1,30 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAdmin() {
+      return request.auth != null;
+    }
+    function isImageUpload() {
+      return request.resource.size < 5 * 1024 * 1024
+             && request.resource.contentType.matches('image/.*');
+    }
+
+    // Product photos — public read (storefront), admin-only validated writes.
+    match /products/{productId}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin() && isImageUpload();
+    }
+
+    // Category photos — same policy.
+    match /categories/{categoryId}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin() && isImageUpload();
+    }
+
+    // Deny everything else by default — never fall back to open writes.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

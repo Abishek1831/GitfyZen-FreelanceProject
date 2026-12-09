@@ -1,0 +1,10 @@
+.env
+.env.*
+js/firebase-config.js
+.netlify/
+.claude/
+node_modules/
+*.log
+.DS_Store
+serviceAccount*.json
+*-firebase-adminsdk-*.json

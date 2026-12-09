@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------- admin authorization ----------------
+    // Real admin allowlist: a Firebase Auth user is an administrator only
+    // if a document exists at adminUsers/{their auth uid}. This is managed
+    // BY HAND in the Firebase Console (Firestore Database → adminUsers
+    // collection) — add a document whose ID is the admin's Auth UID to
+    // grant access, delete it to revoke. See ADMIN_SETUP.md for the exact
+    // steps (finding a user's UID, adding/removing the allowlist entry).
+    // This replaces "any signed-in user is an admin", which was the
+    // previous (insecure) behavior.
+    function isAdmin() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/adminUsers/$(request.auth.uid));
+    }
+
+    // A signed-in user may check their OWN allowlist entry (so the Admin
+    // Panel can tell a non-admin account apart from a loading state) but
+    // never list the allowlist or write to it — that's a Console-only
+    // action, intentionally with no client path at all.
+    match /adminUsers/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // ---------------- products ----------------
+    // Public read (storefront catalogue). Writes require a verified admin.
+    match /products/{productId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------------- siteContent ----------------
+    // Public read (storefront copy, categories, hero banners, settings).
+    // Writes require a verified admin.
+    match /siteContent/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------------- orders ----------------
+    // Orders are created and confirmed ONLY by the Netlify Functions
+    // (create-order / verify-payment / razorpay-webhook), which use a
+    // Firebase service-account credential and so bypass these rules
+    // entirely (the same way any Admin SDK credential does). No client —
+    // shopper, admin, or otherwise — may create an order directly.
+    //
+    // No client read is allowed either, including a single-document "get":
+    // customer order tracking goes through the /api/order-status Netlify
+    // Function instead, which requires BOTH the order id AND the phone
+    // number used to place it, so one customer can never read another
+    // customer's order by guessing or enumerating an order id. Only an
+    // authenticated admin can read orders directly (for the Admin Panel's
+    // Orders page).
+    match /orders/{orderId} {
+      allow get, list: if isAdmin();
+      allow create: if false;
+      // Admins may only change fulfilment-side bookkeeping fields — never
+      // anything that represents a trusted payment fact (paymentStatus,
+      // confirmed, totals, items, razorpay*, customer, etc). This is what
+      // makes it structurally impossible for the Admin Panel's own UI —
+      // or anyone poking Firestore directly as an admin — to forge a
+      // "Paid" order: that field simply isn't in the allowed list below,
+      // so any write attempting to touch it is rejected outright.
+      allow update: if isAdmin() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'courier', 'estimatedDelivery', 'dispatchHub', 'shippingMode',
+          'refunded', 'refundNote', 'adminNote'
+        ]);
+      allow delete: if isAdmin();
+    }
+
+    // ---------------- customizationRequests / customerFeedback ----------------
+    // Shoppers can submit (create); only a verified admin can read or manage them.
+    match /customizationRequests/{id} {
+      allow create: if true;
+      allow read, update, delete: if isAdmin();
+    }
+    match /customerFeedback/{id} {
+      allow create: if true;
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Deny everything else by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
